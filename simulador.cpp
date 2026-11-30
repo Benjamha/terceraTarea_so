@@ -29,6 +29,13 @@ struct Disco {
     vector<int> siguiente;
 };
 
+struct Estadisticas {
+    int creados;
+    int eliminados;
+    long sumaAccesos;
+    int busquedas;
+};
+
 struct Archivo {
     int id;
     bool activo;
@@ -236,6 +243,105 @@ int crearArchivo(Disco& disco, const Parametros& p, vector<Archivo>& archivos, i
     return 0;
 }
 
+int elegirArchivoActivo(const vector<Archivo>& archivos) {
+    vector<int> activos;
+    for (size_t i = 0; i < archivos.size(); i++) {
+        if (archivos[i].activo) activos.push_back(i);
+    }
+    if (activos.empty()) return -1;
+    return activos[rand() % activos.size()];
+}
+
+void eliminarArchivoAleatorio(Disco& disco, vector<Archivo>& archivos, Estadisticas& estadisticas, int segundo) {
+    int posicion = elegirArchivoActivo(archivos);
+    if (posicion == -1) return;
+
+    Archivo& archivo = archivos[posicion];
+    int liberados = archivo.bloquesDatos.size() + archivo.bloquesIndice.size();
+
+    for (size_t i = 0; i < archivo.bloquesDatos.size(); i++) {
+        disco.bloques[archivo.bloquesDatos[i]] = -1;
+        disco.siguiente[archivo.bloquesDatos[i]] = -1;
+    }
+    for (size_t i = 0; i < archivo.bloquesIndice.size(); i++) {
+        disco.bloques[archivo.bloquesIndice[i]] = -1;
+    }
+
+    disco.bloquesLibres += liberados;
+    archivo.activo = false;
+    archivo.bloquesDatos.clear();
+    archivo.bloquesIndice.clear();
+    estadisticas.eliminados++;
+
+    cout << "[" << segundo << "s] ELIMINAR archivo " << archivo.id << " (" << archivo.tamanoKB
+         << " KB), libera " << liberados << " bloques" << endl;
+}
+
+void accederArchivoAleatorio(const Disco& disco, Mecanismo mecanismo, vector<Archivo>& archivos,
+                             Estadisticas& estadisticas, int segundo) {
+    int posicionArchivo = elegirArchivoActivo(archivos);
+    if (posicionArchivo == -1) return;
+
+    Archivo& archivo = archivos[posicionArchivo];
+    long posicionLogica = numeroAleatorio(0, archivo.tamanoBytes - 1);
+
+    long bytesUtiles = disco.bytesPorBloque;
+    if (mecanismo == ENLAZADA) bytesUtiles -= TAMANO_PUNTERO;
+    int bloqueLogico = static_cast<int>(posicionLogica / bytesUtiles);
+
+    int bloqueFisico = archivo.bloquesDatos[bloqueLogico];
+    int accesos = 0;
+
+    if (mecanismo == CONTIGUA) {
+        accesos = 1;
+    } else if (mecanismo == ENLAZADA) {
+        int actual = archivo.bloquesDatos[0];
+        accesos = 1;
+        for (int i = 0; i < bloqueLogico; i++) {
+            actual = disco.siguiente[actual];
+            accesos++;
+        }
+        bloqueFisico = actual;
+    } else {
+        int punterosPorBloque = static_cast<int>(disco.bytesPorBloque / TAMANO_PUNTERO);
+        int indiceUsado = bloqueLogico / (punterosPorBloque - 1);
+        int ultimoIndice = archivo.bloquesIndice.size() - 1;
+        if (indiceUsado > ultimoIndice) indiceUsado = ultimoIndice;
+        accesos = indiceUsado + 1 + 1;
+    }
+
+    estadisticas.sumaAccesos += accesos;
+    estadisticas.busquedas++;
+
+    cout << "[" << segundo << "s] ACCESO archivo " << archivo.id << ", posicion " << posicionLogica
+         << " B (bloque logico " << bloqueLogico << ") -> bloque fisico " << bloqueFisico
+         << ", accesos necesarios: " << accesos << endl;
+}
+
+double calcularFragmentacion(const Disco& disco, int& huecos, int& huecoMayor) {
+    huecos = 0;
+    huecoMayor = 0;
+    int seguidos = 0;
+    for (int i = 0; i < disco.totalBloques; i++) {
+        if (disco.bloques[i] == -1) {
+            if (seguidos == 0) huecos++;
+            seguidos++;
+            if (seguidos > huecoMayor) huecoMayor = seguidos;
+        } else {
+            seguidos = 0;
+        }
+    }
+    if (disco.bloquesLibres == 0) return 0.0;
+    return (1.0 - static_cast<double>(huecoMayor) / disco.bloquesLibres) * 100.0;
+}
+
+void mostrarFragmentacion(const Disco& disco) {
+    int huecos, huecoMayor;
+    double fragmentacion = calcularFragmentacion(disco, huecos, huecoMayor);
+    cout << "    Fragmentacion externa: " << fragmentacion << "% (libres: " << disco.bloquesLibres
+         << ", huecos: " << huecos << ", hueco mayor: " << huecoMayor << ")" << endl;
+}
+
 int main() {
     srand(time(NULL));
     Parametros parametros = pedirParametros();
@@ -243,6 +349,7 @@ int main() {
     mostrarResumen(parametros, disco);
 
     vector<Archivo> archivos;
+    Estadisticas estadisticas = {0, 0, 0, 0};
     bool rapido = getenv("SIM_RAPIDO") != NULL;
     int segundo = 0;
     bool seguir = true;
@@ -252,7 +359,14 @@ int main() {
         segundo++;
 
         if (segundo % 2 == 0) {
-            if (crearArchivo(disco, parametros, archivos, segundo) != 0) seguir = false;
+            if (crearArchivo(disco, parametros, archivos, segundo) == 0) estadisticas.creados++;
+            else seguir = false;
+        }
+
+        if (seguir && segundo >= 30 && segundo % 5 == 0) {
+            eliminarArchivoAleatorio(disco, archivos, estadisticas, segundo);
+            accederArchivoAleatorio(disco, parametros.mecanismo, archivos, estadisticas, segundo);
+            mostrarFragmentacion(disco);
         }
     }
 
