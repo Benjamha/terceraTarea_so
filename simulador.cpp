@@ -3,6 +3,9 @@
 #include <string>
 #include <limits>
 #include <cstdlib>
+#include <ctime>
+#include <thread>
+#include <chrono>
 
 using namespace std;
 
@@ -23,6 +26,16 @@ struct Disco {
     int bloquesLibres;
     long bytesPorBloque;
     vector<int> bloques;
+    vector<int> siguiente;
+};
+
+struct Archivo {
+    int id;
+    bool activo;
+    long tamanoKB;
+    long tamanoBytes;
+    vector<int> bloquesDatos;
+    vector<int> bloquesIndice;
 };
 
 string nombreMecanismo(Mecanismo mecanismo) {
@@ -84,6 +97,7 @@ Disco crearDisco(const Parametros& p) {
     disco.totalBloques = static_cast<int>(p.tamanoDiscoMB * 1024 / p.tamanoBloqueKB);
     disco.bloquesLibres = disco.totalBloques;
     disco.bloques.assign(disco.totalBloques, -1);
+    disco.siguiente.assign(disco.totalBloques, -1);
     return disco;
 }
 
@@ -103,10 +117,145 @@ void mostrarMapa(const Disco& disco) {
     cout << endl;
 }
 
+long numeroAleatorio(long minimo, long maximo) {
+    return minimo + rand() % (maximo - minimo + 1);
+}
+
+int bloquesDatosNecesarios(long tamanoBytes, const Disco& disco, Mecanismo mecanismo) {
+    long bytesUtiles = disco.bytesPorBloque;
+    if (mecanismo == ENLAZADA) bytesUtiles -= TAMANO_PUNTERO;
+    return static_cast<int>((tamanoBytes + bytesUtiles - 1) / bytesUtiles);
+}
+
+int bloquesIndiceNecesarios(int bloquesDatos, const Disco& disco, Mecanismo mecanismo) {
+    if (mecanismo != INDEXADA) return 0;
+    int punterosPorBloque = static_cast<int>(disco.bytesPorBloque / TAMANO_PUNTERO);
+    if (bloquesDatos <= punterosPorBloque) return 1;
+    return (bloquesDatos - 1 + punterosPorBloque - 2) / (punterosPorBloque - 1);
+}
+
+int buscarHuecoContiguo(const Disco& disco, int cantidad) {
+    int seguidos = 0;
+    for (int i = 0; i < disco.totalBloques; i++) {
+        if (disco.bloques[i] == -1) {
+            seguidos++;
+            if (seguidos == cantidad) return i - cantidad + 1;
+        } else {
+            seguidos = 0;
+        }
+    }
+    return -1;
+}
+
+int asignarArchivo(Disco& disco, Mecanismo mecanismo, Archivo& archivo) {
+    int datos = bloquesDatosNecesarios(archivo.tamanoBytes, disco, mecanismo);
+    int indices = bloquesIndiceNecesarios(datos, disco, mecanismo);
+    int total = datos + indices;
+
+    if (disco.bloquesLibres < total) return 1;
+
+    if (mecanismo == CONTIGUA) {
+        int inicio = buscarHuecoContiguo(disco, total);
+        if (inicio == -1) return 2;
+        for (int i = 0; i < total; i++) {
+            disco.bloques[inicio + i] = archivo.id;
+            archivo.bloquesDatos.push_back(inicio + i);
+        }
+    } else {
+        int asignados = 0;
+        for (int i = 0; i < disco.totalBloques && asignados < total; i++) {
+            if (disco.bloques[i] != -1) continue;
+            disco.bloques[i] = archivo.id;
+            if (asignados < indices) archivo.bloquesIndice.push_back(i);
+            else archivo.bloquesDatos.push_back(i);
+            asignados++;
+        }
+    }
+
+    if (mecanismo == ENLAZADA) {
+        for (int i = 0; i < datos; i++) {
+            if (i + 1 < datos) disco.siguiente[archivo.bloquesDatos[i]] = archivo.bloquesDatos[i + 1];
+            else disco.siguiente[archivo.bloquesDatos[i]] = -1;
+        }
+    }
+
+    disco.bloquesLibres -= total;
+    return 0;
+}
+
+void mostrarBloquesArchivo(const Archivo& archivo, Mecanismo mecanismo) {
+    if (mecanismo == CONTIGUA) {
+        cout << "bloques [" << archivo.bloquesDatos.front() << " - " << archivo.bloquesDatos.back() << "]";
+        return;
+    }
+    if (mecanismo == INDEXADA) {
+        cout << "indices {";
+        for (size_t i = 0; i < archivo.bloquesIndice.size() && i < 5; i++) {
+            if (i > 0) cout << ",";
+            cout << archivo.bloquesIndice[i];
+        }
+        if (archivo.bloquesIndice.size() > 5) cout << ",...";
+        cout << "} ";
+    }
+    cout << "datos {";
+    for (size_t i = 0; i < archivo.bloquesDatos.size() && i < 10; i++) {
+        if (i > 0) cout << ",";
+        cout << archivo.bloquesDatos[i];
+    }
+    if (archivo.bloquesDatos.size() > 10) cout << ",...";
+    cout << "}";
+}
+
+int crearArchivo(Disco& disco, const Parametros& p, vector<Archivo>& archivos, int segundo) {
+    Archivo archivo;
+    archivo.id = archivos.size();
+    archivo.activo = true;
+    archivo.tamanoKB = numeroAleatorio(p.minimoArchivoKB, p.maximoArchivoKB);
+    archivo.tamanoBytes = archivo.tamanoKB * 1024;
+
+    int resultado = asignarArchivo(disco, p.mecanismo, archivo);
+
+    if (resultado == 1) {
+        cout << "[" << segundo << "s] No hay espacio para el archivo " << archivo.id
+             << " (" << archivo.tamanoKB << " KB), bloques libres: " << disco.bloquesLibres << endl;
+        return resultado;
+    }
+    if (resultado == 2) {
+        cout << "[" << segundo << "s] La fragmentacion externa impide asignar el archivo " << archivo.id
+             << " (" << archivo.tamanoKB << " KB)" << endl;
+        return resultado;
+    }
+
+    archivos.push_back(archivo);
+    cout << "[" << segundo << "s] CREAR archivo " << archivo.id << " (" << archivo.tamanoKB << " KB): "
+         << archivo.bloquesDatos.size() << " bloques de datos";
+    if (!archivo.bloquesIndice.empty()) cout << " + " << archivo.bloquesIndice.size() << " de indice";
+    cout << " -> ";
+    mostrarBloquesArchivo(archivo, p.mecanismo);
+    cout << endl;
+    return 0;
+}
+
 int main() {
+    srand(time(NULL));
     Parametros parametros = pedirParametros();
     Disco disco = crearDisco(parametros);
     mostrarResumen(parametros, disco);
+
+    vector<Archivo> archivos;
+    bool rapido = getenv("SIM_RAPIDO") != NULL;
+    int segundo = 0;
+    bool seguir = true;
+
+    while (seguir) {
+        if (!rapido) this_thread::sleep_for(chrono::seconds(1));
+        segundo++;
+
+        if (segundo % 2 == 0) {
+            if (crearArchivo(disco, parametros, archivos, segundo) != 0) seguir = false;
+        }
+    }
+
     mostrarMapa(disco);
     return 0;
 }
