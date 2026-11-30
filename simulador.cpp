@@ -342,6 +342,44 @@ void mostrarFragmentacion(const Disco& disco) {
          << ", huecos: " << huecos << ", hueco mayor: " << huecoMayor << ")" << endl;
 }
 
+void mostrarEstadisticas(const Parametros& p, const Disco& disco, const vector<Archivo>& archivos,
+                         const Estadisticas& estadisticas, int segundo) {
+    int huecos, huecoMayor;
+    double fragmentacion = calcularFragmentacion(disco, huecos, huecoMayor);
+    int bloquesUsados = disco.totalBloques - disco.bloquesLibres;
+    int activos = 0;
+    int bloquesIndice = 0;
+    for (size_t i = 0; i < archivos.size(); i++) {
+        if (archivos[i].activo) {
+            activos++;
+            bloquesIndice += archivos[i].bloquesIndice.size();
+        }
+    }
+
+    cout << endl;
+    cout << "========== ESTADISTICAS FINALES ==========" << endl;
+    cout << "Mecanismo de asignacion: " << nombreMecanismo(p.mecanismo) << endl;
+    cout << "Tiempo simulado: " << segundo << " segundos" << endl;
+    cout << "Bloques totales: " << disco.totalBloques << endl;
+    cout << "Bloques usados: " << bloquesUsados << " ("
+         << 100.0 * bloquesUsados / disco.totalBloques << "% del disco)" << endl;
+    cout << "Bloques libres: " << disco.bloquesLibres << endl;
+    if (p.mecanismo == INDEXADA) cout << "Bloques de indice en uso: " << bloquesIndice << endl;
+    cout << "Archivos creados: " << estadisticas.creados << endl;
+    cout << "Archivos eliminados: " << estadisticas.eliminados << endl;
+    cout << "Archivos activos: " << activos << endl;
+    cout << "Fragmentacion externa: " << fragmentacion << "% (huecos: " << huecos
+         << ", hueco mayor: " << huecoMayor << " bloques)" << endl;
+    if (estadisticas.busquedas > 0) {
+        cout << "Promedio de accesos por busqueda: "
+             << static_cast<double>(estadisticas.sumaAccesos) / estadisticas.busquedas
+             << " (en " << estadisticas.busquedas << " busquedas)" << endl;
+    } else {
+        cout << "Promedio de accesos por busqueda: sin busquedas realizadas" << endl;
+    }
+    cout << "==========================================" << endl;
+}
+
 int main() {
     srand(time(NULL));
     Parametros parametros = pedirParametros();
