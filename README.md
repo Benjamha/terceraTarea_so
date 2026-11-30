@@ -6,7 +6,7 @@ Simulador en C++ de tres mecanismos de asignación de almacenamiento secundario:
 
 Integrantes: Benjamín Herrera
 
-Video:
+Video: https://drive.google.com/file/d/1ym8b3rtM7706hUezPkrzfoc4q6igqhsJ/view?usp=drive_link
 
 ## Compilar y ejecutar
 
